@@ -67,9 +67,11 @@ def trace(origin, frame, event, arg):
                 # Check the condition
                 response = stepping["condition"]()
                 answers = response["answer"]
-                # Break if answer is truthy
-                break_ = len(answers) > 0 and (
-                    any(answer.get("truthiness", True) for answer in answers)
+                # Break if a displayed value is truthy or if it raised.
+                # Plain output (stdout/stderr) doesn't count.
+                break_ = any(
+                    answer.get("truthiness", answer.get("type") == "exception")
+                    for answer in answers
                 )
                 if not break_:
                     # Continue tracing current frame

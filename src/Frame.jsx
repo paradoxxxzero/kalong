@@ -22,7 +22,11 @@ export default memo(function Frame({ frame, last }) {
       secondaryAction={
         frame.active && (
           <Tooltip title="Current Frame">
-            <IconButton edge="end" aria-label="comments" onClick={handleClick}>
+            <IconButton
+              edge="end"
+              aria-label="Current frame"
+              onClick={handleClick}
+            >
               <Star fontSize="small" />
             </IconButton>
           </Tooltip>

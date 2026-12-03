@@ -54,9 +54,9 @@ import {
 } from '../actions'
 import { lineWrappingHarder } from '../extensions'
 import { store } from '../store'
-import { uid } from '../util'
+import { confirmKill, uid } from '../util'
 import searchReducer, { initialSearch } from './searchReducer'
-import { lexArgs } from './utils'
+import { lexArgs, parseLocation } from './utils'
 import valueReducer, { commandShortcuts, initialValue } from './valueReducer'
 import Help from './Help'
 import { useColorScheme, useTheme } from '@mui/material'
@@ -151,6 +151,7 @@ const baseExtensions = [
 export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
   const code = useRef()
   const searchCode = useRef()
+  const [codeView, setCodeView] = useState(null)
   const theme = useTheme()
 
   const history = useSelector(state => state.history)
@@ -168,8 +169,12 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
   const [search, searchDispatch] = useReducer(searchReducer, initialSearch)
 
   useEffect(() => {
-    const handleGlobalEval = ({ keyCode }) => {
-      if (keyCode !== 13) {
+    const handleGlobalEval = ({ key, target }) => {
+      if (key !== 'Enter') {
+        return
+      }
+      // In the prompt, Enter is handled by the editor
+      if (code.current?.view?.dom.contains(target)) {
         return
       }
       const selection = getSelection().toString()
@@ -178,7 +183,11 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
         dispatch(setPrompt(key, selection, null, activeFrame, recursionLevel))
       }
     }
-    const handleGlobalFocus = ({ key, target }) => {
+    const handleGlobalFocus = ({ key, target, ctrlKey, altKey, metaKey }) => {
+      // Shortcuts (Ctrl+C...) are not typing
+      if (ctrlKey || altKey || metaKey) {
+        return
+      }
       // Don't focus the prompt if the user is typing in the search field
       if (searchCode.current?.view.dom.contains(target)) {
         return
@@ -257,25 +266,14 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
         })
 
         if (prompt.value) {
-          let file, line, error
-          try {
-            if (prompt.value.includes(':')) {
-              ;[file, line] = prompt.value.split(':')
-              file = file.trim()
-              line = parseInt(line.trim(), 10)
-            } else {
-              file = currentFile.absoluteFilename
-              line = parseInt(prompt.value.trim(), 10)
-            }
-          } catch (e) {
-            error = e
-          }
-          let content =
-            `Invalid breakpoint${error ? `: ${error.message}` : ''}. ` +
-            `Use "file.py:line" or "line".`
-          if (file && !isNaN(line)) {
-            dispatch(toggleBreakpoint(file, line))
-            content = 'ok'
+          const location = parseLocation(
+            prompt.value,
+            currentFile?.absoluteFilename
+          )
+          let content = 'Invalid breakpoint. Use "file.py:line" or "line".'
+          if (location) {
+            dispatch(toggleBreakpoint(location.file, location.line))
+            content = `Toggled breakpoint at ${location.file}:${location.line}`
           }
           dispatch({
             type: 'SET_ANSWER',
@@ -433,9 +431,14 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
   }, [])
 
   const handleRemoveAllOrCopy = useCallback(view => {
-    if (view.state.selection.main.from !== view.state.selection.main.to) {
+    const { from, to } = view.state.selection.main
+    if (from !== to) {
       // There's no codemirror command for this
-      window.document.execCommand('copy')
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(view.state.sliceDoc(from, to))
+      } else {
+        window.document.execCommand('copy')
+      }
     } else {
       valueDispatch({ type: 'reset' })
     }
@@ -443,7 +446,9 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
 
   const handleDieIfEmpty = useCallback(() => {
     if (!prompt.value) {
-      dispatch(doCommand('kill'))
+      if (confirmKill()) {
+        dispatch(doCommand('kill'))
+      }
       return true
     }
   }, [dispatch, prompt.value])
@@ -521,10 +526,8 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
 
   const handleSearchClose = useCallback(() => {
     searchDispatch({ type: 'reset' })
-    if (code.current) {
-      code.current.view.focus()
-    }
-  }, [code])
+    codeView?.focus()
+  }, [codeView])
 
   const [historyInsert, setHistoryInsert] = useState(null)
   const handleInsertHistoryArg = useCallback(
@@ -616,31 +619,32 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
 
       dispatch(requestSuggestion(prompt.value, from, to, cursor, activeFrame))
 
-      const suggestions = await Promise.race([
-        new Promise(resolve => setTimeout(() => resolve([]), 5000)),
-        new Promise(resolve => {
-          const unsub = store.subscribe(() => {
-            const {
-              suggestions: {
-                prompt: cPrompt,
-                from: cFrom,
-                to: cTo,
-                suggestion,
-              },
-            } = store.getState()
-            if (
-              cPrompt === prompt.value &&
-              from.line === cFrom.line &&
-              from.ch === cFrom.ch &&
-              to.line === cTo.line &&
-              to.ch === cTo.ch
-            ) {
-              resolve(suggestion.list || [])
-              unsub()
-            }
-          })
-        }),
-      ])
+      const suggestions = await new Promise(resolve => {
+        let timer = null
+        const unsub = store.subscribe(() => {
+          const {
+            suggestions: { prompt: cPrompt, from: cFrom, to: cTo, suggestion },
+          } = store.getState()
+          if (
+            cFrom &&
+            cTo &&
+            cPrompt === prompt.value &&
+            from.line === cFrom.line &&
+            from.ch === cFrom.ch &&
+            to.line === cTo.line &&
+            to.ch === cTo.ch
+          ) {
+            clearTimeout(timer)
+            unsub()
+            resolve(suggestion?.list || [])
+          }
+        })
+        // Always release the subscription, even if the server never answers
+        timer = setTimeout(() => {
+          unsub()
+          resolve([])
+        }, 5000)
+      })
       return {
         from: word.from,
         options: suggestions.map(({ text, docstring, type }) => ({
@@ -855,7 +859,10 @@ export default function Prompt({ onScrollUp, onScrollDown, scrollToBottom }) {
                 basicSetup={false}
                 theme={cmTheme(colorScheme, theme)}
                 onChange={handleChange}
-                onCreateEditor={scrollToBottom}
+                onCreateEditor={view => {
+                  setCodeView(view)
+                  scrollToBottom()
+                }}
                 height="auto"
                 extensions={extensions}
                 width="100%"

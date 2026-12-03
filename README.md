@@ -76,6 +76,7 @@ kalong --inject <PID>
 | `--inject <PID>` | PID of a running process to inject into | `None` |
 | `--break-at-start` | Break at the start of the Python file | `False` |
 | `--base-path` | Base path for the frontend URL | `/` |
+| `--allowed-origin` | Extra browser origin (`host:port`) allowed to open the websocket, e.g. behind a proxy. Can be repeated (`KALONG_ALLOWED_ORIGIN` takes a comma separated list) | none |
 
 ## Frontend Interface
 
@@ -139,6 +140,10 @@ Special commands can be entered in the terminal, prefixed with `?`. Shortcuts ar
 | `Ctrl+c` | Copy selection or clear input |
 | `Ctrl+d` | Kill process (if input empty) |
 | `Shift+PageUp` / `Shift+PageDown` | Scroll terminal output |
+
+## Security
+
+The debugger can run arbitrary code in your program, so the websocket only accepts connections from the origins it serves itself (the configured host, front host and ws host, plus `localhost`). Other web pages cannot drive it. When running behind a proxy or under another name, add the public address with `--allowed-origin`.
 
 ## Configuration
 

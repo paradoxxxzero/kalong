@@ -2,6 +2,8 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { Provider } from 'react-redux'
 
+import ErrorBoundary from './ErrorBoundary'
+import { serializePinned } from './persistence'
 import { store } from './store'
 import ThemedApp from './ThemedApp'
 
@@ -12,20 +14,23 @@ const storageSet = (key, value) => {
     console.warn(`Failed to save ${key} to localStorage:`, error)
   }
 }
+// Only write what changed: this runs on every dispatched action
+let previous = {}
 store.subscribe(() => {
   const state = store.getState()
-  storageSet('history', state.history)
-  storageSet('spacing', state.spacing)
-  storageSet('invert', state.invert)
-  storageSet(
-    'scrollback',
-    state.scrollback
-      .filter(({ watching }) => watching?.includes('pin.'))
-      .map(answer => ({
-        ...answer,
-        prompt: answer.prompt.replace(/…$/, ''),
-      }))
-  )
+  if (state.history !== previous.history) {
+    storageSet('history', state.history)
+  }
+  if (state.spacing !== previous.spacing) {
+    storageSet('spacing', state.spacing)
+  }
+  if (state.invert !== previous.invert) {
+    storageSet('invert', state.invert)
+  }
+  if (state.scrollback !== previous.scrollback) {
+    storageSet('scrollback', serializePinned(state.scrollback))
+  }
+  previous = state
 })
 
 if (
@@ -34,8 +39,10 @@ if (
   !document.getElementById('root').innerHTML
 ) {
   createRoot(document.getElementById('root')).render(
-    <Provider store={store}>
-      <ThemedApp />
-    </Provider>
+    <ErrorBoundary root>
+      <Provider store={store}>
+        <ThemedApp />
+      </Provider>
+    </ErrorBoundary>
   )
 }

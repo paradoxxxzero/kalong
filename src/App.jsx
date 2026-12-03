@@ -53,27 +53,29 @@ export default function App() {
       }}
     >
       <GlobalStyles
-        styles={{
-          '@global': {
-            '@font-face': [
-              {
-                fontFamily: 'Fira Code',
-                fontWeight: 'normal',
-                fontStyle: 'normal',
-                src: `url(${FiraCode}) format("opentype")`,
-              },
-              {
-                fontFamily: 'Fira Code',
-                fontWeight: 'bold',
-                fontStyle: 'normal',
-                src: `url(${FiraCodeBold}) format("opentype")`,
-              },
-            ],
+        styles={[
+          {
+            '@font-face': {
+              fontFamily: 'Fira Code',
+              fontWeight: 'normal',
+              fontStyle: 'normal',
+              src: `url(${FiraCode}) format("woff2")`,
+            },
           },
-          ':root': {
-            colorScheme: `${colorScheme} !important`,
+          {
+            '@font-face': {
+              fontFamily: 'Fira Code',
+              fontWeight: 'bold',
+              fontStyle: 'normal',
+              src: `url(${FiraCodeBold}) format("woff2")`,
+            },
           },
-        }}
+          {
+            ':root': {
+              colorScheme: `${colorScheme} !important`,
+            },
+          },
+        ]}
       />
       <CssBaseline />
       <TopBar

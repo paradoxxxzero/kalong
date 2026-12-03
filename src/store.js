@@ -3,6 +3,7 @@ import { applyMiddleware, compose, createStore } from 'redux'
 import reducer from './reducer'
 import websocketMiddleware from './websocketMiddleware'
 import watchingMiddleware from './watchingMiddleware'
+import { restoreHistory, restorePinned, restoreSpacing } from './persistence'
 
 const storageGet = (key, defaultValue) => {
   try {
@@ -17,10 +18,10 @@ const storageGet = (key, defaultValue) => {
   }
 }
 
-const spacing = storageGet('spacing', 2)
-const invert = storageGet('invert', true)
-const history = storageGet('history', [])
-const scrollback = storageGet('scrollback', [])
+const spacing = restoreSpacing(storageGet('spacing', 2))
+const invert = storageGet('invert', true) !== false
+const history = restoreHistory(storageGet('history', []))
+const scrollback = restorePinned(storageGet('scrollback', []))
 
 export const store = createStore(
   reducer,

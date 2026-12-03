@@ -76,7 +76,7 @@ export default function valueReducer(state, action) {
   })()
 
   if (newState.value) {
-    const commandMatch = newState.value.match(/^\?(\S+)(.*)/)
+    const commandMatch = newState.value.match(/^\?(\S+)([\s\S]*)/)
     if (commandMatch) {
       const [, cmd, expr] = commandMatch
       if (Object.values(commandShortcuts).includes(cmd)) {

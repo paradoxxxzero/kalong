@@ -21,11 +21,12 @@ class capture_display(object):
         self.answer = answer
 
     def __enter__(self):
+        self.previous = sys.displayhook
         sys.displayhook = self.hook
         return self
 
     def __exit__(self, exctype, excinst, exctb):
-        sys.displayhook = sys.__displayhook__
+        sys.displayhook = self.previous
 
     def hook(self, obj):
         if obj is not None:
@@ -40,12 +41,12 @@ class capture_std(object):
         self.answer = answer
 
     def __enter__(self):
+        self.previous = sys.stdout, sys.stderr
         sys.stdout = FakeSTD(self.answer, "out")
         sys.stderr = FakeSTD(self.answer, "err")
 
     def __exit__(self, exctype, excinst, exctb):
-        sys.stdout = sys.__stdout__
-        sys.stderr = sys.__stderr__
+        sys.stdout, sys.stderr = self.previous
 
 
 class capture_exception(object):
@@ -53,10 +54,11 @@ class capture_exception(object):
         self.answer = answer
 
     def __enter__(self):
+        self.previous = sys.excepthook
         sys.excepthook = self.hook
 
     def __exit__(self, exctype, excinst, exctb):
-        sys.excepthook = sys.__excepthook__
+        sys.excepthook = self.previous
 
     def hook(self, type_, value, tb):
         from ..debugger import serialize_exception

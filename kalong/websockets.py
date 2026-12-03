@@ -13,7 +13,7 @@ from aiohttp.client_exceptions import (
 
 from .errors import NoServerFoundError
 from .forking import forkserver
-from .loops import get_loop
+from .loops import get_loop, loops
 from .utils import current_origin, url
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,8 @@ async def websocket_state():
 
         return websockets[origin], True
 
-    sessions[origin] = sessions.get(origin, ClientSession())
+    if origin not in sessions:
+        sessions[origin] = ClientSession()
 
     with fork_lock:
         try:
@@ -55,7 +56,7 @@ async def websocket_state():
                         url("back"), **websocket_options
                     )
                     break
-                except ClientConnectorError:
+                except (ClientConnectorError, WSServerHandshakeError):
                     pass
             else:
                 raise NoServerFoundError()
@@ -107,12 +108,28 @@ async def close_all(closeables):
     if not closeables:
         return
     await asyncio.gather(
-        *[closeable.close() for closeable in closeables.values()],
+        *[closeable.close() for closeable in closeables],
         return_exceptions=True,
     )
 
 
 def clean_websockets():
     log.info(f"Cleaning at exit {len(websockets)} ws and {len(sessions)} sessions")
-    asyncio.run(close_all(websockets))
-    asyncio.run(close_all(sessions))
+    for origin in list(set(websockets) | set(sessions)):
+        closeables = [
+            c for c in (websockets.pop(origin, None), sessions.pop(origin, None)) if c
+        ]
+        if not closeables:
+            continue
+        # Close on the loop they were created on
+        loop = loops.get(origin)
+        owned = loop is None or loop.is_closed()
+        if owned:
+            loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(close_all(closeables))
+        except Exception:
+            log.debug(f"Error closing connections of {origin}", exc_info=True)
+        finally:
+            if owned:
+                loop.close()

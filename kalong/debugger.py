@@ -14,13 +14,12 @@ from inspect import (
     isroutine,
     signature,
 )
-from itertools import groupby
+from itertools import groupby, islice
 from pathlib import Path
 from pprint import pformat
 
 from jedi import Interpreter
 
-from .errors import SetFrameError
 from .utils import cutter_mock, dedent, discompile, get_frame_context, universal_travel
 from .utils.io import capture_display, capture_exception, capture_std
 from .utils.iterators import force_iterable, iter_cause, iter_frame, iter_stack
@@ -40,6 +39,7 @@ except ImportError:
     cut = None
 
 log = logging.getLogger(__name__)
+TABLE_MAX_ROWS = 1000
 diff_separator = "≏"
 table_separator = "⌅"
 
@@ -156,14 +156,10 @@ def serialize_answer(prompt, frame, recursive=False):
         try:
             compiled_code = compile(prompt.strip(), "<stdin>", "single")
             prompt = prompt.strip()
-        except SetFrameError:
-            raise
         except Exception:
             try:
                 prompt = dedent(prompt)
                 compiled_code = compile(prompt, "<stdin>", "exec")
-            except SetFrameError:
-                raise
             except Exception:
                 # handle ex
                 sys.excepthook(*sys.exc_info())
@@ -172,10 +168,9 @@ def serialize_answer(prompt, frame, recursive=False):
         if compiled_code is not None:
             try:
                 (rec_exec if recursive else exec)(compiled_code, f_globals, f_locals)
-            except SetFrameError:
-                raise
-            except Exception:
-                # handle ex
+            except BaseException:
+                # User code can raise anything (SystemExit, KeyboardInterrupt...)
+                # and it must not escape into the debugger.
                 sys.excepthook(*sys.exc_info())
             if "__kalong_current_frame__" in f_locals:
                 del f_locals["__kalong_current_frame__"]
@@ -302,7 +297,7 @@ def serialize_inspect(key, frame):
                 uncompiled = discompile(code)
                 source = f"# Decompiled from {obj!r}\n\n{uncompiled}"
         except Exception:
-            raise  # TODO REMOVE
+            pass
 
     answer = [
         {
@@ -427,7 +422,9 @@ def serialize_table(prompt, frame):
         }
 
     value = obj_cache.get(valueKey)
-    values = list(force_iterable(value, True))
+    values = list(islice(force_iterable(value, True), TABLE_MAX_ROWS + 1))
+    truncated = len(values) > TABLE_MAX_ROWS
+    values = values[:TABLE_MAX_ROWS]
     if not columns:
         if all(isinstance(value, dict) for value in values):
             columns = list({column for value in values for column in value.keys()})
@@ -444,6 +441,8 @@ def serialize_table(prompt, frame):
     answer = [
         {
             "type": "table",
+            "truncated": truncated,
+            "maxRows": TABLE_MAX_ROWS,
             "columns": columns,
             "rows": [
                 {

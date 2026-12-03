@@ -14,7 +14,7 @@ import AnswerDispatch from './AnswerDispatch'
 import Inspectable from './Inspectable'
 
 export default function Iterable({ subtype, values, id, mapping }) {
-  const sliceStep = Math.max(Math.min(50, values.length / 5), 20)
+  const sliceStep = Math.max(Math.min(50, Math.floor(values.length / 5)), 20)
   const initialSlice = Math.min(values.length, sliceStep)
   const [expanded, setExpanded] = useState(true)
   const [slice, setSlice] = useState(initialSlice)
@@ -89,14 +89,14 @@ export default function Iterable({ subtype, values, id, mapping }) {
             key={`member-${id}-${i}`}
             sx={{ whiteSpace: 'pre' }}
           >
-            {mapping ? (
+            {mapping && !props.key?.marker ? (
               <>
                 <AnswerDispatch {...props.key} />
                 <Snippet mode="text" value=": " />
                 <AnswerDispatch {...props.value} />
               </>
             ) : (
-              <AnswerDispatch {...props} />
+              <AnswerDispatch {...(mapping ? props.key : props)} />
             )}
             {i + 1 !== values.length && <Snippet mode="text" value=", " />}
             {expanded && sliced.length > 1 && <br />}

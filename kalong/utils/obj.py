@@ -1,4 +1,5 @@
 import sys
+from collections import OrderedDict
 from inspect import (
     getcomments,
     getmodule,
@@ -9,43 +10,87 @@ from inspect import (
     signature,
 )
 
+from itertools import islice
+
 from .doc_lookup import get_fqn, get_online_doc
 
 
 class ObjCache(object):
-    def __init__(self):
-        self.cache = {}
+    """
+    Keeps strong references to objects sent to the frontend so that they can
+    be inspected later. It is bounded: least recently used entries are evicted.
+    """
+
+    def __init__(self, maxsize=100000):
+        self.maxsize = maxsize
+        self.cache = OrderedDict()
 
     def register(self, obj):
         ident = id(obj)
         self.cache[ident] = obj
+        self.cache.move_to_end(ident)
+        while len(self.cache) > self.maxsize:
+            self.cache.popitem(last=False)
         return ident
 
     def get(self, ident):
-        return self.cache[ident]
+        obj = self.cache[ident]
+        self.cache.move_to_end(ident)
+        return obj
 
     def clear(self):
-        self.cache = {}
+        self.cache.clear()
 
 
 obj_cache = ObjCache()
 
+MAX_DEPTH = 20
+MAX_ITEMS = 5000
 
-def walk_iterable(iterable, walked):
-    return [walk_obj(obj, walked) for obj in iterable]
+
+def walk_iterable(iterable, walked, depth, container_id):
+    values = [walk_obj(obj, walked, depth + 1) for obj in islice(iterable, MAX_ITEMS)]
+    more = more_items(iterable)
+    if more:
+        values.append(
+            {
+                "type": "obj",
+                "marker": True,
+                "value": f"… {more} more items",
+                "id": container_id,
+            }
+        )
+    return values
 
 
-def walk_mapping(mapping, walked):
-    return [
-        {"key": walk_obj(key, walked), "value": walk_obj(val, walked)}
-        for key, val in mapping.items()
+def walk_mapping(mapping, walked, depth, container_id):
+    values = [
+        {
+            "key": walk_obj(key, walked, depth + 1),
+            "value": walk_obj(val, walked, depth + 1),
+        }
+        for key, val in islice(mapping.items(), MAX_ITEMS)
     ]
+    more = more_items(mapping)
+    if more:
+        marker = {
+            "type": "obj",
+            "marker": True,
+            "value": f"… {more} more items",
+            "id": container_id,
+        }
+        values.append({"key": marker, "value": marker})
+    return values
 
 
-def walk_obj(obj, walked):
+def more_items(container):
+    return max(len(container) - MAX_ITEMS, 0)
+
+
+def walk_obj(obj, walked, depth=0):
     id = obj_cache.register(obj)
-    if id in walked:
-        # Don't walk circular dependencies
+    if id in walked or depth > MAX_DEPTH:
+        # Don't walk circular dependencies nor too deep structures
         return {"type": "obj", "value": safe_repr(obj), "id": id}
     walked.add(id)
 
@@ -53,15 +98,15 @@ def walk_obj(obj, walked):
         return {
             "type": "iterable",
             "subtype": type(obj).__name__,
-            "values": walk_iterable(obj, walked),
-            "id": obj_cache.register(obj),
+            "values": walk_iterable(obj, walked, depth, id),
+            "id": id,
         }
     if isinstance(obj, dict):
         return {
             "type": "mapping",
             "subtype": type(obj).__name__,
-            "values": walk_mapping(obj, walked),
-            "id": obj_cache.register(obj),
+            "values": walk_mapping(obj, walked, depth, id),
+            "id": id,
         }
     return {"type": "obj", "value": safe_repr(obj), "id": id}
 
@@ -121,7 +166,7 @@ def get_infos(obj):
         pass
 
     try:
-        infos["module"] += f":{getmodule(obj).__name__}"
+        infos["module"] = getmodule(obj).__name__
     except Exception:
         pass
 

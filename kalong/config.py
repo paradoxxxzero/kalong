@@ -18,8 +18,25 @@ defaults = {
     "detached": False,
     "command": [],
     "inject": None,
-    "urlsocket": False,
+    "break_at_start": False,
+    "allowed_origin": [],
+    "urlsocket": None,
 }
+
+
+def cast(name, value):
+    default = defaults[name]
+    if name == "inject":
+        return int(value)
+    if isinstance(default, bool):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(default, int):
+        return int(value)
+    if name == "allowed_origin":
+        return [origin.strip() for origin in value.split(",") if origin.strip()]
+    if isinstance(default, list):
+        return value.split()
+    return value
 
 
 class Config:
@@ -51,24 +68,24 @@ class Config:
         )
         parser.add_argument(
             "--front-host",
-            default=self.front_host,
+            default=None,
             help="Host of kalong frontend, defaults to host option",
         )
         parser.add_argument(
             "--front-port",
             type=int,
-            default=self.front_port,
+            default=None,
             help="Port of kalong frontend, defaults to port option",
         )
         parser.add_argument(
             "--ws-host",
-            default=self.ws_host,
+            default=None,
             help="Host of kalong websocket server, defaults to host option",
         )
         parser.add_argument(
             "--ws-port",
             type=int,
-            default=self.ws_port,
+            default=None,
             help="Port of kalong websocket server, defaults to port option",
         )
         parser.add_argument(
@@ -106,6 +123,13 @@ class Config:
             help="Path of the socket into which to feed the url for docker browser opening",
         )
         parser.add_argument(
+            "--allowed-origin",
+            action="append",
+            default=None,
+            help="Additional browser origin (host:port) allowed to connect to the "
+            "websocket, for use behind a proxy. Can be repeated",
+        )
+        parser.add_argument(
             "--version",
             action="version",
             version=f"kalong {__version__}",
@@ -120,14 +144,18 @@ class Config:
 
     def parse_args(self):
         args = self.get_parser().parse_args()
-        if not args.front_host:
-            args.front_host = args.host
-        if not args.front_port:
-            args.front_port = args.port
-        if not args.ws_host:
-            args.ws_host = args.host
-        if not args.ws_port:
-            args.ws_port = args.port
+        args.allowed_origin = args.allowed_origin or list(self.allowed_origin)
+        # Unless explicitly given (cli or env), front and ws follow host and port
+        for side in ("front", "ws"):
+            for part in ("host", "port"):
+                name = f"{side}_{part}"
+                if getattr(args, name) is None:
+                    from_env = os.getenv(f"KALONG_{name.upper()}")
+                    setattr(
+                        args,
+                        name,
+                        getattr(self, name) if from_env else getattr(args, part),
+                    )
         return args
 
     def from_args(self):
@@ -138,7 +166,7 @@ class Config:
         for name, value in defaults.items():
             value = os.getenv(f"KALONG_{name.upper()}")
             if value:
-                setattr(self, name, type(name)(value))
+                setattr(self, name, cast(name, value))
 
         if os.getenv("KALONG_HOST") and not os.getenv("KALONG_FRONT_HOST"):
             self.front_host = self.host
@@ -156,12 +184,21 @@ class Config:
             yield "--detached"
 
         for name, default in defaults.items():
-            if name in ["server", "detached", "command"]:
+            if name in [
+                "server",
+                "detached",
+                "command",
+                "break_at_start",
+                "allowed_origin",
+            ]:
                 continue
             value = getattr(self, name)
             if value != default:
                 pretty_name = name.replace("_", "-")
                 yield f"--{pretty_name}={value}"
+
+        for origin in self.allowed_origin:
+            yield f"--allowed-origin={origin}"
 
     @property
     def log_level(self):

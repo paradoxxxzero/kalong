@@ -25,6 +25,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { doCommand } from './actions'
 import { promptBus } from './Prompt'
+import { confirmKill } from './util'
 
 const actions = (running, main, promptReady) => [
   {
@@ -219,17 +220,22 @@ export default (function TopActions({ mobile }) {
 
   const dispatch = useDispatch()
   const [menuEl, setMenuEl] = useState(null)
-  const handleCommand = useCallback(
-    evt => {
-      const action = evt.currentTarget.getAttribute('data-action')
+  const runAction = useCallback(
+    action => {
       if (action === 'continueCondition') {
         // Delegate to the prompt
         promptBus.dispatchEvent(new CustomEvent('condition'))
+      } else if (action === 'kill' && !confirmKill()) {
+        return
       } else {
         dispatch(doCommand(action, activeFrame))
       }
     },
     [activeFrame, dispatch]
+  )
+  const handleCommand = useCallback(
+    evt => runAction(evt.currentTarget.getAttribute('data-action')),
+    [runAction]
   )
   const nextMenuItem = (item, current) => {
     const typeTypes = menuActions[item]
@@ -259,18 +265,18 @@ export default (function TopActions({ mobile }) {
       if (evt.ctrlKey) {
         code = `Ctrl+${code}`
       }
-      const action = actions(running).find(
-        ({ key, disabled }) => !disabled && code === key
+      const action = actions(running, main, promptReady).find(
+        ({ key, disabled, hidden }) => !disabled && !hidden && code === key
       )
       if (!action) {
         return
       }
-      dispatch(doCommand(action.action, activeFrame))
+      runAction(action.action)
       evt.preventDefault()
     }
     window.addEventListener('keydown', handleGlobalActions)
     return () => window.removeEventListener('keydown', handleGlobalActions)
-  }, [running, dispatch, activeFrame])
+  }, [running, main, promptReady, runAction])
 
   const closeMenu = useCallback(() => setMenuEl(null), [])
   const openMenu = useCallback(

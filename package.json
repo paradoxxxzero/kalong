@@ -8,14 +8,21 @@
     "preview": "vite preview",
     "lint": "eslint src --fix",
     "shell": "uv run python -m kalong",
-    "start": "concurrently --kill-others \"env KALONG_VERSION=dev KALONG_WS_PORT=59999 yarn dev\" \"wait-port 59998 && uv run kalong --front-port=59998 --detached ${FILE:-test.py}\""
+    "start": "concurrently --kill-others \"env KALONG_VERSION=dev KALONG_WS_PORT=59999 yarn dev\" \"wait-port 59998 && uv run kalong --front-port=59998 --detached ${FILE:-test.py}\"",
+    "test": "vitest run"
   },
   "license": "GPL-3.0-or-later",
   "private": true,
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.0",
+    "@codemirror/commands": "^6.1.0",
     "@codemirror/lang-python": "^6.2.1",
+    "@codemirror/language": "^6.8.0",
     "@codemirror/legacy-modes": "^6.5.2",
+    "@codemirror/lint": "^6.0.0",
+    "@codemirror/search": "^6.0.0",
+    "@codemirror/state": "^6.6.0",
+    "@codemirror/view": "^6.42.0",
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@lezer/highlight": "^1.2.3",
@@ -25,7 +32,6 @@
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "react-redux": "^9.2.0",
-    "react-swipeable-views": "^0.14.1",
     "redux": "^5.0.1"
   },
   "devDependencies": {
@@ -40,6 +46,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "prettier": "^3.8.1",
     "vite": "^7.3.1",
+    "vitest": "^5.1.2",
     "wait-port": "^1.0.4"
   }
 }

@@ -26,5 +26,8 @@ const TYPES = {
 
 export default function AnswerDispatch({ type, ...props }) {
   const AnswerPart = TYPES[type]
+  if (!AnswerPart) {
+    return <Err text={`Unknown answer type: ${type}`} />
+  }
   return <AnswerPart {...props} />
 }

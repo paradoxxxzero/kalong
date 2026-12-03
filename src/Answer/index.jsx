@@ -26,6 +26,7 @@ import {
 } from '../actions'
 import Snippet from '../Snippet'
 import { prettyTime } from '../util'
+import ErrorBoundary from '../ErrorBoundary'
 import AnswerDispatch from './AnswerDispatch'
 
 const ActionIcon = ({ open, onClick, title, color, icon }) => (
@@ -54,6 +55,8 @@ export default memo(function Answer({
   frame,
   level,
   watching,
+  source,
+  noRefresh,
 }) {
   const dispatch = useDispatch()
   const [expanded, setExpanded] = useState(true)
@@ -86,8 +89,8 @@ export default memo(function Answer({
     [dispatch, uid, watching]
   )
   const handleRefresh = useCallback(
-    () => dispatch(refreshPrompt(uid, prompt, command, activeFrame)),
-    [activeFrame, command, dispatch, prompt, uid]
+    () => dispatch(refreshPrompt(uid, source ?? prompt, command, activeFrame)),
+    [activeFrame, command, dispatch, prompt, source, uid]
   )
   const handleView = useCallback(
     () => dispatch(setActiveFrame(frame)),
@@ -186,13 +189,13 @@ export default memo(function Answer({
               />
             ) : null}
             <ActionIcon
-              open={actionExpanded}
+              open={actionExpanded && !noRefresh}
               onClick={handleRefresh}
               title="Refresh eval"
               icon={<RefreshIcon />}
             />
             <ActionIcon
-              open={actionExpanded || watching}
+              open={!noRefresh && (actionExpanded || !!watching)}
               onClick={handleWatch}
               title="Watch frame/always/global pin frame/global pin always"
               color={
@@ -258,7 +261,9 @@ export default memo(function Answer({
                 component="div"
               >
                 {answer.map((props, i) => (
-                  <AnswerDispatch key={i} {...props} />
+                  <ErrorBoundary key={i}>
+                    <AnswerDispatch {...props} />
+                  </ErrorBoundary>
                 ))}
               </Typography>
               {duration ? <Snippet value={prettyTime(duration)} /> : null}

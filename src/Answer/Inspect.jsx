@@ -10,11 +10,14 @@ import TableRow from '@mui/material/TableRow'
 import Tabs from '@mui/material/Tabs'
 
 import React, { useCallback, useState } from 'react'
-import SwipeableViews from 'react-swipeable-views'
 import Snippet from '../Snippet'
 import ClassBases from './ClassBases'
 import Inspectable from './Inspectable'
 import Obj from './Obj'
+
+// Only the selected panel is rendered: the others can be huge
+const Panels = ({ index, children }) =>
+  React.Children.toArray(children)[index] ?? null
 
 export default function Inspect({ attributes, doc, source, infos }) {
   const [tab, setTab] = useState(0)
@@ -32,11 +35,9 @@ export default function Inspect({ attributes, doc, source, infos }) {
         sx={{ height: 48 }}
       >
         <Tab label="infos" value={0} />
-        {Object.entries(attributes)
-          .sort(() => 1)
-          .map(([group], i) => (
-            <Tab label={group} key={group} value={i + 1} />
-          ))}
+        {Object.entries(attributes).map(([group], i) => (
+          <Tab label={group} key={group} value={i + 1} />
+        ))}
         {doc && (
           <Tab
             label="documentation"
@@ -47,7 +48,7 @@ export default function Inspect({ attributes, doc, source, infos }) {
           <Tab label="source" value={Object.keys(attributes).length + 2} />
         )}
       </Tabs>
-      <SwipeableViews axis="x" index={tab} onChangeIndex={setTab}>
+      <Panels index={tab}>
         <Box
           sx={theme => ({
             maxHeight: `calc(40vh - 48px - ${theme.spacing(3)})`,
@@ -208,7 +209,7 @@ export default function Inspect({ attributes, doc, source, infos }) {
         >
           <Snippet value={source} />
         </Box>
-      </SwipeableViews>
+      </Panels>
     </Box>
   )
 }

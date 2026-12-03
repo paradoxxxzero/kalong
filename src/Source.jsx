@@ -25,9 +25,30 @@ import {
   breakpointGutter,
   breakpointEffect,
   breakpointState,
+  keepTargetInView,
+  scrollTargetEffect,
 } from './extensions'
 import { cmTheme } from './codemirror'
 import { Paper, useColorScheme, useTheme } from '@mui/material'
+
+const RETRY_DELAY = 10
+const MAX_RETRIES = 100
+
+const whenReady = (sourceRef, isReady, run, isLaidOut = () => true) => {
+  let timeout = null
+  let retries = 0
+  const attempt = () => {
+    timeout = null
+    const view = sourceRef.current?.view
+    if (view && isReady(view) && isLaidOut(view)) {
+      run(view)
+    } else if (retries++ < MAX_RETRIES) {
+      timeout = setTimeout(attempt, RETRY_DELAY)
+    }
+  }
+  attempt()
+  return () => timeout && clearTimeout(timeout)
+}
 
 const mousedown = (view, line) => {
   view.state
@@ -69,6 +90,7 @@ const baseExtensions = [
   }),
   contextState,
   showContext,
+  keepTargetInView,
 ]
 
 export default function Source({ currentFile }) {
@@ -92,117 +114,97 @@ export default function Source({ currentFile }) {
     }
   }, [dispatch, files, absoluteFilename, source])
 
-  useEffect(() => {
-    let timeout = null
-    // Use a timeout here because view is null while file is loading.
-    const setLine = () => {
-      if (sourceRef.current?.view?.state.doc.lines >= lineNumber) {
-        const { view } = sourceRef.current
-        view.dispatch({
-          effects: contextEffect.of({
-            active: lineNumber,
-            first: firstFunctionLineNumber,
-            last: lastFunctionLineNumber,
-            filename: absoluteFilename,
-            dispatch,
-          }),
-        })
-      } else {
-        timeout = setTimeout(() => {
-          timeout = null
-          setLine()
-        }, 10)
-      }
-    }
-    setLine()
-    return () => {
-      timeout && clearTimeout(timeout)
-    }
-  }, [
-    absoluteFilename,
-    dispatch,
-    firstFunctionLineNumber,
-    lastFunctionLineNumber,
-    lineNumber,
-  ])
-
-  useEffect(() => {
-    let timeout = null
-    // Use a timeout here because view is null while file is loading.
-    const setLine = () => {
-      if (sourceRef.current?.view?.state.doc.lines >= lineNumber) {
-        const { view } = sourceRef.current
-        const pos = view.state.doc.line(lineNumber).from
-        view.dispatch({
-          effects: EditorView.scrollIntoView(pos, { y: 'center' }),
-        })
-      } else {
-        timeout = setTimeout(() => {
-          timeout = null
-          setLine()
-        }, 10)
-      }
-    }
-
-    setLine()
-    return () => {
-      timeout && clearTimeout(timeout)
-    }
-  }, [lineNumber])
-
-  useEffect(() => {
-    let timeout = null
-    // Use a timeout here because view is null while file is loading.
-    const setBreakpoints = () => {
-      if (sourceRef.current?.view?.state.doc.lines > 1) {
-        const { view } = sourceRef.current
-        const fileBreakpoints = (breakpoints[absoluteFilename] || []).filter(
-          bp => 1 <= bp && bp <= view.state.doc.lines
-        )
-
-        const editorBreakpoints = []
-        view.state
-          .field(breakpointState)
-          .between(0, view.state.doc.length, pos => {
-            const line = view.state.doc.lineAt(pos).number
-            editorBreakpoints.push(line)
+  // The view is created, and its document set, after the first render: retry
+  // a bounded number of times. The effects run again when the source arrives.
+  useEffect(
+    () =>
+      whenReady(
+        sourceRef,
+        view => view.state.doc.lines >= lineNumber,
+        view =>
+          view.dispatch({
+            effects: contextEffect.of({
+              active: lineNumber,
+              first: firstFunctionLineNumber,
+              last: lastFunctionLineNumber,
+              filename: absoluteFilename,
+              dispatch,
+            }),
           })
-        const breakpointsToAdd = fileBreakpoints.filter(
-          bp => !editorBreakpoints.includes(bp)
-        )
-        const breakpointsToRemove = editorBreakpoints.filter(
-          bp => !fileBreakpoints.includes(bp)
-        )
-        view.dispatch({
-          effects: breakpointsToAdd
-            .map(bp =>
-              breakpointEffect.of({
-                pos: view.state.doc.line(bp).from,
-                on: true,
-              })
-            )
-            .concat(
-              breakpointsToRemove.map(bp =>
+      ),
+    [
+      absoluteFilename,
+      dispatch,
+      firstFunctionLineNumber,
+      lastFunctionLineNumber,
+      lineNumber,
+      source,
+    ]
+  )
+
+  useEffect(
+    () =>
+      whenReady(
+        sourceRef,
+        view => view.state.doc.lines >= lineNumber,
+        view => {
+          const pos = view.state.doc.line(lineNumber).from
+          view.dispatch({
+            effects: [
+              EditorView.scrollIntoView(pos, { y: 'center' }),
+              scrollTargetEffect.of(pos),
+            ],
+          })
+        },
+        // An editor that is not laid out yet can't scroll anywhere
+        view => view.scrollDOM.clientHeight > 0
+      ),
+    [lineNumber, source]
+  )
+
+  useEffect(
+    () =>
+      whenReady(
+        sourceRef,
+        view => view.state.doc.lines > 1,
+        view => {
+          const fileBreakpoints = (breakpoints[absoluteFilename] || []).filter(
+            bp => 1 <= bp && bp <= view.state.doc.lines
+          )
+
+          const editorBreakpoints = []
+          view.state
+            .field(breakpointState)
+            .between(0, view.state.doc.length, pos => {
+              editorBreakpoints.push(view.state.doc.lineAt(pos).number)
+            })
+          const breakpointsToAdd = fileBreakpoints.filter(
+            bp => !editorBreakpoints.includes(bp)
+          )
+          const breakpointsToRemove = editorBreakpoints.filter(
+            bp => !fileBreakpoints.includes(bp)
+          )
+          view.dispatch({
+            effects: breakpointsToAdd
+              .map(bp =>
                 breakpointEffect.of({
                   pos: view.state.doc.line(bp).from,
-                  on: false,
+                  on: true,
                 })
               )
-            ),
-        })
-      } else {
-        timeout = setTimeout(() => {
-          timeout = null
-          setBreakpoints()
-        }, 10)
-      }
-    }
-
-    setBreakpoints()
-    return () => {
-      timeout && clearTimeout(timeout)
-    }
-  }, [breakpoints, absoluteFilename])
+              .concat(
+                breakpointsToRemove.map(bp =>
+                  breakpointEffect.of({
+                    pos: view.state.doc.line(bp).from,
+                    on: false,
+                  })
+                )
+              ),
+          })
+        }
+      ),
+    [breakpoints, absoluteFilename, source]
+  )
 
   if (!colorScheme) {
     return null

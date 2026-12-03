@@ -2,6 +2,7 @@ import asyncio
 import json
 import linecache
 import logging
+import signal
 import sys
 import threading
 from collections import defaultdict
@@ -22,8 +23,7 @@ from .debugger import (
     serialize_suggestion,
     serialize_table,
 )
-from .errors import SetFrameError
-from .loops import get_loop
+from .loops import get_loop, sigterm_cancels
 from .stepping import add_step, clear_step, stop_trace
 from .utils import basicConfig, get_file_from_code
 from .websockets import adie, die, websocket_state
@@ -45,10 +45,14 @@ def communicate(frame, event, arg, pending=None):
 
     loop.set_exception_handler(exception_handler)
     try:
-        loop.run_until_complete(communication_loop(frame, event, arg, pending))
+        with sigterm_cancels(loop):
+            loop.run_until_complete(communication_loop(frame, event, arg, pending))
     except asyncio.CancelledError:
+        # Cancelled (SIGTERM while paused): stop debugging and terminate
         log.info("Loop got cancelled")
+        stop_trace(frame)
         die()
+        raise SystemExit(128 + signal.SIGTERM)
 
 
 async def init(ws, frame, event, arg):
@@ -85,6 +89,7 @@ async def handle_message(ws, data, frame, event, arg):
 
     elif data["type"] == "GET_FILE":
         filename = data["filename"]
+        linecache.checkcache(filename)
         file = "".join(linecache.getlines(filename))
         if not file:
             file = get_file_from_code(frame, filename)
@@ -95,56 +100,38 @@ async def handle_message(ws, data, frame, event, arg):
         }
 
     elif data["type"] == "SET_PROMPT" or data["type"] == "REFRESH_PROMPT":
-        try:
-            step_frame = get_frame(frame, data.get("frame"), tb)
-            eval_fun = (
-                serialize_inspect_eval
-                if data.get("command") == "inspect"
-                else serialize_diff_eval
-                if data.get("command") == "diff"
-                else serialize_table
-                if data.get("command") == "table"
-                else serialize_answer_recursive
-                if data.get("command") == "recursive_debug"
-                else serialize_answer
-            )
+        step_frame = get_frame(frame, data.get("frame"), tb)
+        eval_fun = (
+            serialize_inspect_eval
+            if data.get("command") == "inspect"
+            else serialize_diff_eval
+            if data.get("command") == "diff"
+            else serialize_table
+            if data.get("command") == "table"
+            else serialize_answer_recursive
+            if data.get("command") == "recursive_debug"
+            else serialize_answer
+        )
 
-            def get_response():
-                return {
-                    "type": "SET_ANSWER",
-                    "key": data["key"],
-                    "command": data.get("command"),
-                    "frame": data.get("frame"),
-                    **eval_fun(data["prompt"], step_frame),
-                }
-
-            if data.get("command") == "condition":
-                add_step("continue", step_frame, condition=get_response)
-                response = {
-                    "type": "DO_COMMAND",
-                    "command": "continue",
-                    "frame": data.get("frame"),
-                    "stop": True,
-                }
-            else:
-                response = get_response()
-
-        except SetFrameError as e:
-            frame = e.frame
-            event = e.event
-            arg = e.arg
-
-            await init(ws, frame, event, arg)
-
-            response = {
+        def get_response():
+            return {
                 "type": "SET_ANSWER",
                 "key": data["key"],
                 "command": data.get("command"),
                 "frame": data.get("frame"),
-                "prompt": data["prompt"].strip(),
-                "answer": "",
-                "duration": 0,
+                **eval_fun(data["prompt"], step_frame),
             }
+
+        if data.get("command") == "condition":
+            add_step("continue", step_frame, condition=get_response)
+            response = {
+                "type": "DO_COMMAND",
+                "command": "continue",
+                "frame": data.get("frame"),
+                "stop": True,
+            }
+        else:
+            response = get_response()
 
     elif data["type"] == "REQUEST_INSPECT":
         response = {
@@ -189,7 +176,8 @@ async def handle_message(ws, data, frame, event, arg):
         elif command == "stop":
             clear_step()
             stop_trace(frame)
-            await adie()
+            # The socket is closed after the ACK has been sent
+            response["close"] = True
         else:
             step_frame = get_frame(frame, data.get("frame"), tb)
             add_step(command, step_frame)
@@ -208,31 +196,37 @@ async def communication_loop(frame_, event_, arg_, pending=None):
     ws, existing = await websocket_state()
     try:
         await ws.send_json({"type": "PAUSE"})
-    except ConnectionResetError:
+    except ConnectionError:
         log.info("Connection was reset")
         stop_trace(frame)
         return
 
     if existing:
         # If the socket is already opened we need to update client state
-        await init(ws, frame, event, arg)
-        if pending:
-            # Start by sending pending message
-            await ws.send_json(pending)
+        try:
+            await init(ws, frame, event, arg)
+            if pending:
+                # Start by sending pending message
+                await ws.send_json(pending)
+        except ConnectionError:
+            log.info("Connection was reset")
+            stop_trace(frame)
+            return
         # Otherwise if it's new, just wait for HELLO to answer current state
 
     stop = False
     try:
         async for msg in ws:
             if msg.type == WSMsgType.TEXT:
-                data = json.loads(msg.data)
+                data = {}
                 try:
+                    data = json.loads(msg.data)
                     response = await handle_message(ws, data, frame, event, arg)
                 except Exception as e:
-                    log.error(f"Error handling message {data}", exc_info=e)
+                    log.error(f"Error handling message {msg.data}", exc_info=e)
                     response = {
                         "type": "SET_ANSWER",
-                        "prompt": data.get("prompt", "?").strip(),
+                        "prompt": str(data.get("prompt", "?")).strip(),
                         "key": data.get("key"),
                         "command": data.get("command"),
                         "frame": data.get("frame"),
@@ -241,16 +235,20 @@ async def communication_loop(frame_, event_, arg_, pending=None):
                 log.debug(f"Got {data} answering with {response}")
                 response["local"] = True
 
-                if response.pop("recursive", False):
-                    await ws.send_json({"type": "PAUSE", "recursive": True})
-                    await init(ws, frame, event, arg)
-
-                stop = response.pop("stop", False)
-
                 try:
+                    if response.pop("recursive", False):
+                        await ws.send_json({"type": "PAUSE", "recursive": True})
+                        await init(ws, frame, event, arg)
+
+                    stop = response.pop("stop", False)
+                    close = response.pop("close", False)
+
                     await ws.send_json(response)
-                except ConnectionResetError:
+                except ConnectionError:
                     break
+
+                if close:
+                    await adie()
 
                 if stop:
                     break
@@ -259,7 +257,10 @@ async def communication_loop(frame_, event_, arg_, pending=None):
                 log.error("WebSocket closed", exc_info=ws.exception())
                 break
     except asyncio.CancelledError:
-        log.error("WebSocket communication cancelled")
+        log.info("WebSocket communication cancelled")
+        stop_trace(frame)
+        await adie()
+        raise
 
     # Browser exited, stopping debug if we are not stepping
     if not stop:

@@ -15,6 +15,7 @@ import Typography from '@mui/material/Typography'
 import { useState } from 'react'
 import { useDispatch, useSelector } from 'react-redux'
 import { toggleBreakpoint } from '../actions'
+import { joinLocation, splitLocation } from './utils'
 
 export default function Breakpoints() {
   const dispatch = useDispatch()
@@ -29,7 +30,7 @@ export default function Breakpoints() {
   const handleSelectAllClick = event => {
     if (event.target.checked) {
       const newSelected = Object.entries(breakpoints)
-        .map(([file, lnos]) => lnos.map(lno => `${file}:${lno}`))
+        .map(([file, lnos]) => lnos.map(lno => joinLocation(file, lno)))
         .flat()
       setSelected(newSelected)
       return
@@ -56,8 +57,8 @@ export default function Breakpoints() {
   }
   const handleRemove = () => {
     selected.forEach(id => {
-      const [file, lno] = id.split(':')
-      dispatch(toggleBreakpoint(file, parseInt(lno, 10)))
+      const { file, line } = splitLocation(id)
+      dispatch(toggleBreakpoint(file, line))
     })
     setSelected([])
   }
@@ -95,7 +96,7 @@ export default function Breakpoints() {
             id="tableTitle"
             component="div"
           >
-            Nutrition
+            Breakpoints
           </Typography>
         )}
         {numSelected > 0 ? (
@@ -129,14 +130,16 @@ export default function Breakpoints() {
                   <TableRow
                     role="checkbox"
                     hover
-                    key={`${file}:${lno}`}
-                    onClick={event => handleClick(event, `${file}:${lno}`)}
-                    selected={selected.includes(`${file}:${lno}`)}
+                    key={joinLocation(file, lno)}
+                    onClick={event =>
+                      handleClick(event, joinLocation(file, lno))
+                    }
+                    selected={selected.includes(joinLocation(file, lno))}
                   >
                     <TableCell padding="checkbox">
                       <Checkbox
                         color="primary"
-                        checked={selected.includes(`${file}:${lno}`)}
+                        checked={selected.includes(joinLocation(file, lno))}
                       />
                     </TableCell>
                     <TableCell component="th" scope="row">

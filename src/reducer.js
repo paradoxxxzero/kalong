@@ -24,6 +24,8 @@ import {
   SET_WATCHING,
 } from './actions'
 
+const MAX_HISTORY = 1000
+
 const config = (state = {}, action) => {
   switch (action.type) {
     case SET_INFO:
@@ -84,6 +86,8 @@ const scrollback = (state = [], action) => {
         {
           key: action.key,
           prompt: `${action.prompt}…`,
+          // What to evaluate again on refresh (the answer prompt can differ)
+          source: action.prompt,
           command: action.command,
           frame: action.frame,
           level: action.level,
@@ -107,7 +111,13 @@ const scrollback = (state = [], action) => {
     case REQUEST_INSPECT:
       return [
         ...state,
-        { key: action.key, prompt: `${action.id}…`, answer: null },
+        {
+          key: action.key,
+          prompt: `${action.id}…`,
+          answer: null,
+          // Nothing to evaluate again: this inspects a specific object
+          noRefresh: true,
+        },
       ]
 
     case SET_ANSWER:
@@ -151,12 +161,16 @@ const connection = (state = { state: 'connecting' }, action) => {
   }
 }
 
+// Commands the server handles without answering
+const unanswered = action =>
+  action.type === DO_COMMAND && ['pause', 'kill'].includes(action.command)
+
 const loadingLevel = (state = 0, action) => {
-  if (action.remote) {
+  if (action.remote && !unanswered(action)) {
     return state + 1
   }
   if (action.local) {
-    return state - 1
+    return Math.max(state - 1, 0)
   }
   return state
 }
@@ -203,7 +217,7 @@ const history = (state = [], action) => {
       return [
         prompt,
         ...state.filter(historyPrompt => historyPrompt !== prompt),
-      ]
+      ].slice(0, MAX_HISTORY)
     }
 
     default:

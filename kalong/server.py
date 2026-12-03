@@ -5,6 +5,7 @@ import os
 import signal
 from itertools import chain
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import WSMsgType, web
 from aiohttp.web_runner import GracefulExit
@@ -76,6 +77,32 @@ async def peer(app, side, origin):
         )
 
 
+LOOPBACK = ("localhost", "127.0.0.1", "[::1]")
+
+
+def origin_allowed(request):
+    """
+    Browsers don't apply the same-origin policy to websockets: without this
+    check any web page could drive the debugger (and run code in the debugged
+    program). Clients that are not browsers send no Origin and are accepted.
+    """
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return True
+    netloc = urlsplit(origin).netloc.lower()
+    hosts = {*LOOPBACK, config.host, config.front_host, config.ws_host}
+    ports = {config.port, config.front_port, config.ws_port}
+    allowed = {f"{host.lower()}:{port}" for host in hosts for port in ports}
+    allowed.update(
+        urlsplit(f"//{o}" if "//" not in o else o).netloc.lower()
+        for o in config.allowed_origin
+    )
+    if config.host not in LOOPBACK:
+        # Deliberately exposed server: the page is served from the Host used
+        allowed.add(request.host.lower())
+    return netloc in allowed
+
+
 async def websocket(request):
     side = request.match_info["side"]
     other_side = "back" if side == "front" else "front"
@@ -86,6 +113,10 @@ async def websocket(request):
     if not state.ok:
         log.debug(f"Sending {side} app for {origin}")
         return index()
+
+    if not origin_allowed(request):
+        log.error(f"Refusing {side} connection from origin {request.headers['Origin']}")
+        return web.Response(status=403, text="Origin not allowed")
 
     await ws.prepare(request)
 
@@ -106,12 +137,22 @@ async def websocket(request):
                     break
                 if data["type"] == "DO_COMMAND":
                     if data["command"] in ["pause", "kill"]:
-                        _, pid, _ = parse_origin(origin)
-                        sign = (
-                            signal.SIGKILL if data["command"] == "kill" else USER_SIGNAL
-                        )
-                        log.info(f"Sending signal {sign} to {pid}")
-                        os.kill(pid, sign)
+                        try:
+                            _, pid, _ = parse_origin(origin)
+                            if origin not in request.app["back"]:
+                                raise ValueError("No debugged program for this origin")
+                            sign = (
+                                signal.SIGKILL
+                                if data["command"] == "kill"
+                                else USER_SIGNAL
+                            )
+                            log.info(f"Sending signal {sign} to {pid}")
+                            os.kill(pid, sign)
+                        except (ValueError, OSError):
+                            log.error(
+                                f"Can't send {data['command']} to {origin}",
+                                exc_info=True,
+                            )
                         continue
 
                 await pair.send_json(data)
@@ -149,9 +190,6 @@ def serve():
     app.router.add_get(base_path + r"{side:(front|back)}/{origin}", websocket)
     assets = Path(__file__).parent / "static" / "assets"
     app.router.add_static(base_path + "front/assets/", assets)
-    try:
-        loop = asyncio.get_event_loop()
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
+    loop = asyncio.new_event_loop()
     loop.set_exception_handler(exception_handler)
     web.run_app(app, host=config.host, port=config.port, print=False, loop=loop)

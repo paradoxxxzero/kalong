@@ -4,7 +4,9 @@ export const range = (from, to) =>
     .map((_, i) => i + from)
 
 export const uid = () =>
-  Date.now().toString(36) + Math.random().toString(36).substr(2, 5)
+  Date.now().toString(36) + Math.random().toString(36).slice(2, 7)
+
+export const confirmKill = () => window.confirm('Kill the debugged program?')
 
 export const prettyTime = time => {
   if (!time) {

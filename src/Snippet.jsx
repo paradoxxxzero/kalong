@@ -2,7 +2,7 @@ import { highlightTree } from '@lezer/highlight'
 import { python } from '@codemirror/lang-python'
 import Box from '@mui/material/Box'
 import Typography from '@mui/material/Typography'
-import React, { forwardRef, useEffect, useState } from 'react'
+import React, { forwardRef, useMemo } from 'react'
 import { StreamLanguage } from '@codemirror/language'
 import { diff } from '@codemirror/legacy-modes/mode/diff'
 import { Tooltip, useColorScheme } from '@mui/material'
@@ -43,13 +43,12 @@ export default forwardRef(function Snippet(
 ) {
   noBreak = noBreak || noWrap
   const { colorScheme } = useColorScheme()
-  const [chunks, setChunks] = useState([[value, null, 0]])
-  useEffect(() => {
+  const chunks = useMemo(() => {
     const lang = { python: pyLang, diff: diffLang }[mode]
     if (!lang || !value || !colorScheme) {
-      return
+      return [[value, null, 0]]
     }
-    setChunks([])
+    const chunks = []
     runmode(value, lang, forceColorScheme || colorScheme, (text, cls, from) => {
       if (noBreak && text.includes('\n')) {
         text = (
@@ -76,8 +75,9 @@ export default forwardRef(function Snippet(
           </>
         )
       }
-      setChunks(chunks => [...chunks, [text, cls, from]])
+      chunks.push([text, cls, from])
     })
+    return chunks
   }, [mode, value, colorScheme, forceColorScheme, noBreak])
 
   if (!colorScheme) {

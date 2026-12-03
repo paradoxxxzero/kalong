@@ -26,7 +26,7 @@ def break_above(level):
 
     frame = sys._getframe()
     while level > 0 and frame.f_back:
-        level += 1
+        level -= 1
         frame = frame.f_back
 
     stop_trace(frame)
