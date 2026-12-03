@@ -1,4 +1,4 @@
-import ctypes
+import sys
 from inspect import (
     getcomments,
     getmodule,
@@ -139,10 +139,16 @@ def sync_locals(frame, f_locals):
     """
     for key, value in f_locals.items():
         frame.f_locals[key] = value
-    try:
-        ctypes.pythonapi.PyFrame_LocalsToFast(ctypes.py_object(frame), ctypes.c_int(0))
-    except Exception:
-        pass
+
+    if sys.version_info < (3, 13):
+        import ctypes
+
+        try:
+            ctypes.pythonapi.PyFrame_LocalsToFast(
+                ctypes.py_object(frame), ctypes.c_int(0)
+            )
+        except Exception:
+            pass
 
 
 def get_code(obj):
